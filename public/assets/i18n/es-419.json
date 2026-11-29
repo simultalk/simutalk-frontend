@@ -591,6 +591,7 @@
       "companyAndClosing": "{{company}} · Cierra el {{date}}",
       "anonymizedNotice": "Esta vacante usa cribado anonimizado: tu nombre no se muestra en la primera revisión.",
       "applyButton": "Postular",
+      "editExperience": "Editar años de experiencia en mi perfil",
       "applying": "Enviando...",
       "applySuccess": "¡Listo! Tu postulación fue registrada.",
       "alreadyApplied": "Ya registraste una postulación para esta vacante.",

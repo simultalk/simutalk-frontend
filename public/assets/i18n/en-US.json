@@ -591,6 +591,7 @@
       "companyAndClosing": "{{company}} · Closes on {{date}}",
       "anonymizedNotice": "This job posting uses anonymized screening: your name is not shown in the first review.",
       "applyButton": "Apply",
+      "editExperience": "Edit years of experience in my profile",
       "applying": "Sending...",
       "applySuccess": "Done! Your application was submitted.",
       "alreadyApplied": "You have already applied to this job posting.",
