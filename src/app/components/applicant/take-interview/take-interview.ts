@@ -1,7 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
@@ -49,7 +48,6 @@ export const WARNING_SECONDS = 30;
 @Component({
   selector: 'app-take-interview',
   imports: [
-    ReactiveFormsModule,
     DatePipe,
     MatButtonModule,
     MatCardModule,
@@ -89,8 +87,8 @@ export class TakeInterview {
   /** El aviso de respuesta vacía solo aparece después de intentar enviar. */
   triedToSubmit = signal(false);
 
-  /** Sin validador: un campo vacío no se pinta de rojo; submit() revisa que haya respuesta. */
-  answer = new FormControl('', { nonNullable: true });
+  private readonly dictatedAnswer = signal('');
+  readonly answer = this.dictatedAnswer.asReadonly();
 
   /** US-09: repregunta de la IA que se está respondiendo; null cuando es una pregunta del guion. */
   followUp = signal<FollowUpQuestion | null>(null);
@@ -145,7 +143,7 @@ export class TakeInterview {
 
   start(): void {
     const session = this.session();
-    if (!session || this.sending()) {
+    if (!session || this.sending() || !this.dictation.supported()) {
       return;
     }
     this.sending.set(true);
@@ -170,12 +168,11 @@ export class TakeInterview {
   submit(): void {
     const session = this.session();
     const question = this.current();
-    const transcript = this.answer.value.trim();
-    if (!session || !question || this.sending()) {
+    const transcript = this.answer();
+    if (!session || !question || this.step() !== 'question' || this.sending() || this.preparingFollowUp()) {
       return;
     }
     if (!transcript) {
-      this.answer.setValue('');
       this.triedToSubmit.set(true);
       return;
     }
@@ -256,15 +253,26 @@ export class TakeInterview {
   }
 
   toggleDictation(): void {
+    if (this.step() !== 'question' || this.timeUp() || this.sending() || this.preparingFollowUp()) {
+      return;
+    }
     if (this.dictation.listening()) {
       this.dictation.stop();
       return;
     }
     // El micrófono no debe captar la voz que lee la pregunta
     this.reader.stop();
+    const question = this.current();
+    const followUp = this.followUp();
     this.dictation.start((text) => {
-      const previous = this.answer.value.trim();
-      this.answer.setValue(previous ? `${previous} ${text}` : text);
+      if (this.step() !== 'question' || this.sending() || this.preparingFollowUp() ||
+          this.current() !== question || this.followUp() !== followUp) {
+        return;
+      }
+      const phrase = text.trim();
+      if (phrase) {
+        this.dictatedAnswer.update((previous) => previous ? `${previous} ${phrase}` : phrase);
+      }
     }, this.translate.getCurrentLang());
   }
 
@@ -361,7 +369,7 @@ export class TakeInterview {
 
   /** Limpia la respuesta, arranca el temporizador y lee la pregunta en voz alta. */
   private startQuestion(seconds: number): void {
-    this.answer.reset('');
+    this.dictatedAnswer.set('');
     this.triedToSubmit.set(false);
     this.remainingSeconds.set(seconds);
     this.questionStartedAt = Date.now();

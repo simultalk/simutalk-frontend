@@ -78,11 +78,20 @@ describe('TakeInterview (US-08)', () => {
     });
     const fixture = TestBed.createComponent(TakeInterview);
     fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
     return {
       page: fixture.componentInstance,
       render: () => fixture.detectChanges(),
-      text: () => (fixture.nativeElement as HTMLElement).textContent ?? '',
+      element,
+      text: () => element.textContent ?? '',
     };
+  }
+
+  function dictate(page: TakeInterview, text: string): (phrase: string) => void {
+    page.toggleDictation();
+    const onText = dictation.start.mock.lastCall![0] as (phrase: string) => void;
+    onText(text);
+    return onText;
   }
 
   beforeEach(() => {
@@ -134,7 +143,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     vi.advanceTimersByTime(95_000);
-    page.answer.setValue('  Revisaría la caída por región.  ');
+    dictate(page, '  Revisaría la caída por región.  ');
 
     page.submit();
     render();
@@ -148,7 +157,7 @@ describe('TakeInterview (US-08)', () => {
     });
     expect(page.answerIds()).toEqual({ 2: 102 });
     expect(page.number()).toBe(2);
-    expect(page.answer.value).toBe('');
+    expect(page.answer()).toBe('');
     expect(page.progress()).toBeCloseTo(100 / 3);
   });
 
@@ -156,7 +165,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
     render();
@@ -170,7 +179,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
 
@@ -191,7 +200,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
 
@@ -219,7 +228,7 @@ describe('TakeInterview (US-08)', () => {
   it('no envía una respuesta vacía', () => {
     const { page, render, text } = create();
     page.start();
-    page.answer.setValue('   ');
+    dictate(page, '   ');
 
     page.submit();
     render();
@@ -228,16 +237,16 @@ describe('TakeInterview (US-08)', () => {
     expect(text()).toContain('interviews.takeInterview.answerRequired');
   });
 
-  it('si el envío falla, conserva lo escrito y explica qué pasó', () => {
+  it('si el envío falla, conserva la transcripción y explica qué pasó', () => {
     api.recordAnswer.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     const { page, render, text } = create();
     page.start();
-    page.answer.setValue('Mi respuesta');
+    dictate(page, 'Mi respuesta');
 
     page.submit();
     render();
 
-    expect(page.answer.value).toBe('Mi respuesta');
+    expect(page.answer()).toBe('Mi respuesta');
     expect(page.sending()).toBe(false);
     expect(text()).toContain('interviews.takeInterview.errors.sendNetwork');
     expect(page.number()).toBe(1);
@@ -252,7 +261,7 @@ describe('TakeInterview (US-08)', () => {
     page.start();
     api.getByApplication.mockReturnValue(of(session('IN_PROGRESS')));
     api.getAnswers.mockReturnValue(of([answer(102, 2)]));
-    page.answer.setValue('Repetida');
+    dictate(page, 'Repetida');
 
     page.submit();
 
@@ -283,9 +292,16 @@ describe('TakeInterview (US-08)', () => {
     expect(api.getQuestions).not.toHaveBeenCalled();
   });
 
-  it('el temporizador avisa cuando se acaba el tiempo y detiene el dictado', () => {
-    const { page, render, text } = create();
+  it('envía solo la voz dictada y mantiene la transcripción de solo lectura al vencer el tiempo', () => {
+    const { page, render, element, text } = create();
     page.start();
+    const onText = dictate(page, 'Este...');
+    onText('revisaría los datos.');
+    render();
+
+    const field = element.querySelector('textarea')!;
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe('Este... revisaría los datos.');
 
     vi.advanceTimersByTime(240_000);
     render();
@@ -293,6 +309,27 @@ describe('TakeInterview (US-08)', () => {
     expect(page.timeUp()).toBe(true);
     expect(text()).toContain('interviews.takeInterview.timeUp');
     expect(dictation.stop).toHaveBeenCalled();
+    expect(field.readOnly).toBe(true);
+    page.toggleDictation();
+    expect(dictation.start).toHaveBeenCalledTimes(1);
+
+    field.value = 'Revisaría los datos.';
+    field.dispatchEvent(new Event('input'));
+    page.submit();
+    expect(api.recordAnswer).toHaveBeenCalledWith(900, expect.objectContaining({
+      transcript: 'Este... revisaría los datos.',
+    }));
+
+    onText('Resultado pendiente de la pregunta anterior.');
+    expect(page.answer()).toBe('');
+  });
+
+  it('avisa en un navegador sin dictado antes de iniciar la entrevista', () => {
+    dictation.supported.set(false);
+    const { page, text } = create();
+    page.start();
+    expect(text()).toContain('interviews.dictation.unsupported');
+    expect(api.start).not.toHaveBeenCalled();
   });
 });
 

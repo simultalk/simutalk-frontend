@@ -55,8 +55,11 @@
       @if (errorMessage()) {
         <p class="aviso" role="alert">{{ errorMessage() | translate }}</p>
       }
+      @if (!dictation.supported()) {
+        <p class="aviso" role="alert">{{ 'interviews.dictation.unsupported' | translate }}</p>
+      }
       <div class="acciones fin">
-        <button mat-flat-button type="button" (click)="start()" [disabled]="sending()">
+        <button mat-flat-button type="button" (click)="start()" [disabled]="sending() || !dictation.supported()">
           {{ (sending() ? 'interviews.takeInterview.starting' : 'interviews.takeInterview.start') | translate }}
         </button>
       </div>
@@ -87,6 +90,7 @@
               mat-icon-button
               type="button"
               (click)="toggleReading()"
+              [disabled]="dictation.listening()"
               [attr.aria-label]="(reader.speaking() ? 'interviews.takeInterview.stopListening' : 'interviews.takeInterview.listen') | translate"
               [matTooltip]="(reader.speaking() ? 'interviews.takeInterview.stopListening' : 'interviews.takeInterview.listen') | translate"
             >
@@ -96,22 +100,27 @@
         </div>
 
         @if (timeUp()) {
-          <p class="aviso" role="alert">{{ 'interviews.takeInterview.timeUp' | translate }}</p>
+          <p class="aviso" role="alert">
+            {{ (answer() ? 'interviews.takeInterview.timeUp' : 'interviews.takeInterview.timeUpWithoutAnswer') | translate }}
+          </p>
         }
-        @if (triedToSubmit() && !answer.value.trim()) {
+        @if (triedToSubmit() && !answer() && !timeUp()) {
           <p class="aviso" role="alert">{{ 'interviews.takeInterview.answerRequired' | translate }}</p>
         }
         @if (errorMessage()) {
           <p class="aviso" role="alert">{{ errorMessage() | translate }}</p>
         }
-        @if (dictation.error()) {
+        @if (!dictation.supported()) {
+          <p class="aviso" role="alert">{{ 'interviews.dictation.unsupported' | translate }}</p>
+        } @else if (dictation.error()) {
           <p class="aviso" role="alert">{{ dictation.error() | translate }}</p>
         }
 
         <div class="compositor-fila">
           <textarea
             class="campo"
-            [formControl]="answer"
+            readonly
+            [value]="answer()"
             rows="3"
             (keydown.control.enter)="submit()"
             [attr.aria-label]="'interviews.takeInterview.answerLabel' | translate"

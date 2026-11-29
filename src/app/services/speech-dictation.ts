@@ -16,8 +16,7 @@ type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 
 /**
  * Dictado por voz con el reconocimiento del navegador (Chrome y Edge). Convierte la voz del
- * postulante en texto, que es lo que guarda el backend (transcript). En navegadores sin soporte,
- * supported() es false y el postulante escribe su respuesta.
+ * postulante en texto, que es lo que guarda el backend (transcript).
  */
 @Injectable({ providedIn: 'root' })
 export class SpeechDictationService {
