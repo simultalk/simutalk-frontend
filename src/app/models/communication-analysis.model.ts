@@ -13,6 +13,7 @@ export interface AnswerCommunication {
   answerId: number;
   questionId: number;
   followUp: boolean;
+  written?: boolean;
   words: number;
   durationSeconds: number;
   wordsPerMinute: number | null;

@@ -21,6 +21,7 @@ export interface RecordAnswerRequest {
   durationSeconds: number;
   followUp: boolean;
   parentAnswerId?: number | null;
+  written: boolean;
 }
 
 /** Respuesta de POST y GET /interview-sessions/{sessionId}/answers. */
@@ -34,6 +35,7 @@ export interface Answer {
   durationSeconds: number;
   answeredAt: string;
   followUp: boolean;
+  written?: boolean;
   /** US-09: repregunta que la IA generó para esta respuesta (solo en respuestas normales). */
   followUpQuestion?: string | null;
 }

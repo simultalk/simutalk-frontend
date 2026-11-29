@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { RecruitmentService } from '../../../services/recruitment.service';
 import { JobPosting } from '../../../models/recruitment.model';
@@ -8,7 +8,7 @@ import { TranslatePipe } from '@ngx-translate/core';
 
 @Component({
   selector: 'app-detail-job-posting',
-  imports: [DatePipe, MatButtonModule, TranslatePipe],
+  imports: [DatePipe, MatButtonModule, RouterLink, TranslatePipe],
   templateUrl: './detail-job-posting.component.html',
   styleUrl: './detail-job-posting.component.css',
 })

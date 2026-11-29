@@ -39,6 +39,9 @@
     >
       {{ (applying() ? 'recruitment.jobDetail.applying' : 'recruitment.jobDetail.applyButton') | translate }}
     </button>
+    @if (!applying() && !alreadyAppliedOrBlocked()) {
+      <a mat-button routerLink="/profiles/me">{{ 'recruitment.jobDetail.editExperience' | translate }}</a>
+    }
   </article>
 } @else if (errorMessage()) {
   <p class="mensaje error" role="alert">{{ errorMessage() | translate }}</p>

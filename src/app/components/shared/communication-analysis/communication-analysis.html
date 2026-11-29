@@ -30,7 +30,13 @@
         <span class="etiqueta">{{ 'communication.words' | translate }}</span>
       </div>
       <div class="indicador" [class.indicador--alerta]="a.fillerWordCount > 0">
-        <span class="valor"><span [stCountUp]="a.fillerWordsPer100Words" [decimals]="1"></span></span>
+        <span class="valor">
+          @if (hasDictatedAnswers()) {
+            <span [stCountUp]="a.fillerWordsPer100Words" [decimals]="1"></span>
+          } @else {
+            —
+          }
+        </span>
         <span class="etiqueta">{{ 'communication.fillerPer100' | translate }}</span>
       </div>
     </div>
@@ -62,7 +68,9 @@
     <!-- Muletillas -->
     <div class="bloque">
       <h3 class="bloque-titulo">{{ 'communication.fillerTitle' | translate }}</h3>
-      @if (a.fillerWords.length === 0) {
+      @if (!hasDictatedAnswers()) {
+        <p>{{ 'communication.noDictatedAnswers' | translate }}</p>
+      } @else if (a.fillerWords.length === 0) {
         <p class="limpio">
           <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">check_circle</mat-icon>
           {{ 'communication.noFiller' | translate }}
@@ -98,7 +106,8 @@
               </span>
               <span [class]="lengthClass(r.length)">{{ 'communication.length.' + r.length | translate }}</span>
               <span class="respuesta-datos">
-                {{ 'communication.answerStats' | translate: { words: r.words, fillers: r.fillerWordCount } }}
+                {{ (r.written ? 'communication.writtenAnswerStats' : 'communication.answerStats')
+                    | translate: { words: r.words, fillers: r.fillerWordCount } }}
               </span>
               <span class="marcas" aria-hidden="true">
                 <mat-icon fontSet="material-symbols-outlined" [class.activa]="!!r.concreteExampleEvidence">lightbulb</mat-icon>
