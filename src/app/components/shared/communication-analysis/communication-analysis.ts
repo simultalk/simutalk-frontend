@@ -29,6 +29,7 @@ export class CommunicationAnalysisCard {
   readonly open = signal<number | null>(null);
 
   readonly isCandidate = computed(() => this.audience() === 'candidate');
+  readonly hasDictatedAnswers = computed(() => this.analysis()?.answers.some((a) => !a.written) ?? false);
 
   /** Etiqueta de cada respuesta: "Respuesta 1", "Repregunta de la respuesta 1"… */
   readonly rows = computed(() => {

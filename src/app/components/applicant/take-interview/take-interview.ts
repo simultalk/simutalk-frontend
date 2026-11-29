@@ -18,7 +18,7 @@ import { RecruitmentService } from '../../../services/recruitment.service';
 import { SpeechDictationService } from '../../../services/speech-dictation';
 import { SpeechReaderService } from '../../../services/speech-reader';
 
-type Step = 'loading' | 'unavailable' | 'intro' | 'question' | 'answered' | 'completed' | 'expired';
+type Step = 'loading' | 'unavailable' | 'intro' | 'chooseMode' | 'question' | 'answered' | 'completed' | 'expired';
 
 /** Un mensaje de la conversación. Los de la IA con `key` son textos de la interfaz (se traducen). */
 export interface ChatMessage {
@@ -197,6 +197,7 @@ export class TakeInterview {
         durationSeconds: Math.max(1, elapsed),
         followUp: followUp !== null,
         parentAnswerId: followUp?.parentAnswerId ?? null,
+        written: this.writing(),
       })
       .subscribe({
         next: (saved) => {
@@ -226,6 +227,23 @@ export class TakeInterview {
           this.errorMessage.set(sendErrorMessage(error));
         },
       });
+  }
+
+  beginQuestion(written: boolean): void {
+    if (this.step() !== 'chooseMode' || (!written && !this.dictation.supported())) return;
+    const followUp = this.followUp();
+    const question = this.current();
+    if (!question) return;
+
+    if (followUp) {
+      this.say({ from: 'ai', key: 'interviews.takeInterview.chatFollowUpLead' });
+      this.say({ from: 'ai', text: followUp.statement, followUp: true });
+    } else {
+      if (this.answeredCount() > 0) this.say({ from: 'ai', key: 'interviews.takeInterview.chatNext' });
+      this.say({ from: 'ai', text: question.statement });
+    }
+    this.step.set('question');
+    this.startQuestion(question.maxDurationSeconds, written);
   }
 
   /** US-10: envía la entrevista. Después la empresa ya puede evaluarla y el postulante no puede cambiarla. */
@@ -359,21 +377,16 @@ export class TakeInterview {
 
   private showNextUnanswered(): void {
     this.stopTimer();
+    this.followUp.set(null);
     const next = this.questions().findIndex((question) => !(question.id in this.answerIds()));
-    const answeredSomething = this.messages().some((m) => m.from === 'user');
     if (next === -1) {
       this.say({ from: 'ai', key: 'interviews.takeInterview.chatEnd' });
       this.speakPending();
       this.step.set('answered');
       return;
     }
-    if (answeredSomething) {
-      this.say({ from: 'ai', key: 'interviews.takeInterview.chatNext' });
-    }
-    this.say({ from: 'ai', text: this.questions()[next].statement });
-    this.step.set('question');
     this.index.set(next);
-    this.startQuestion(this.questions()[next].maxDurationSeconds);
+    this.askForAnswerMode();
   }
 
   /** US-09: pide la repregunta a la IA. Si falla, la entrevista sigue sin ella. */
@@ -397,24 +410,26 @@ export class TakeInterview {
     this.stopTimer();
     const index = this.questions().findIndex((q) => q.id === followUp.questionId);
     this.followUp.set(followUp);
-    this.say({ from: 'ai', key: 'interviews.takeInterview.chatFollowUpLead' });
-    this.say({ from: 'ai', text: followUp.statement, followUp: true });
-    this.step.set('question');
     if (index >= 0) this.index.set(index);
-    this.startQuestion(this.questions()[index]?.maxDurationSeconds ?? 120);
+    this.askForAnswerMode();
   }
 
-  /** Limpia la respuesta, arranca el temporizador y lee la pregunta en voz alta. */
-  private startQuestion(seconds: number): void {
+  private askForAnswerMode(): void {
     this.dictation.cancel();
     this.draft.set('');
     this.writing.set(false);
     this.triedToSubmit.set(false);
+    this.step.set('chooseMode');
+  }
+
+  /** Arranca el temporizador al elegir cómo responder. */
+  private startQuestion(seconds: number, written: boolean): void {
+    this.writing.set(written);
     this.remainingSeconds.set(seconds);
     this.questionStartedAt = Date.now();
     this.questionDeadline = this.questionStartedAt + seconds * 1000;
     this.timer = setInterval(() => this.updateQuestionClock(), 1000);
-    this.speakPending();
+    if (!written) this.speakPending();
   }
 
   private updateQuestionClock(): void {

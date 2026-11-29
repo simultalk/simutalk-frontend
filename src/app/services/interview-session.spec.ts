@@ -44,7 +44,7 @@ describe('InterviewSessionService', () => {
   });
 
   it('registra una respuesta con el cuerpo que espera el backend', () => {
-    const body = { questionId: 2, transcript: 'Mi respuesta', durationSeconds: 95, followUp: false };
+    const body = { questionId: 2, transcript: 'Mi respuesta', durationSeconds: 95, followUp: false, written: true };
     service.recordAnswer(900, body).subscribe();
 
     const request = http.expectOne(`${environment.apiUrl}/interview-sessions/900/answers`);

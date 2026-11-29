@@ -2,7 +2,7 @@
   <header class="encabezado">
     <p class="etiqueta">{{ 'interviews.takeInterview.label' | translate }}</p>
     <h1>{{ jobTitle() || ('interviews.takeInterview.titleFallback' | translate) }}</h1>
-    @if (step() === 'question') {
+    @if (step() === 'question' || step() === 'chooseMode') {
       <div class="progreso">
         <span class="paso">{{ 'interviews.takeInterview.progress' | translate: { current: number(), total: questions().length } }}</span>
         <mat-progress-bar
@@ -63,6 +63,28 @@
           {{ (sending() ? 'interviews.takeInterview.starting' : 'interviews.takeInterview.start') | translate }}
         </button>
       </div>
+    }
+
+    @case ('chooseMode') {
+      <ng-container *ngTemplateOutlet="conversacion" />
+      <mat-card appearance="outlined" class="tarjeta">
+        <mat-card-content>
+          <h2>{{ 'interviews.takeInterview.chooseMode' | translate }}</h2>
+          @if (!dictation.supported()) {
+            <p role="status">{{ 'interviews.dictation.useWriting' | translate }}</p>
+          }
+        </mat-card-content>
+        <mat-card-actions>
+          @if (dictation.supported()) {
+            <button mat-button type="button" (click)="beginQuestion(false)">
+              {{ 'interviews.takeInterview.answerByVoice' | translate }}
+            </button>
+          }
+          <button mat-button type="button" (click)="beginQuestion(true)">
+            {{ 'interviews.takeInterview.writeAnswer' | translate }}
+          </button>
+        </mat-card-actions>
+      </mat-card>
     }
 
     @case ('question') {
