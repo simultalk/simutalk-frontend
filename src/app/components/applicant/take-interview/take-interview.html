@@ -56,10 +56,10 @@
         <p class="aviso" role="alert">{{ errorMessage() | translate }}</p>
       }
       @if (!dictation.supported()) {
-        <p class="aviso" role="alert">{{ 'interviews.dictation.unsupported' | translate }}</p>
+        <p class="aviso" role="status">{{ 'interviews.dictation.useWriting' | translate }}</p>
       }
       <div class="acciones fin">
-        <button mat-flat-button type="button" (click)="start()" [disabled]="sending() || !dictation.supported()">
+        <button mat-flat-button type="button" (click)="start()" [disabled]="sending()">
           {{ (sending() ? 'interviews.takeInterview.starting' : 'interviews.takeInterview.start') | translate }}
         </button>
       </div>
@@ -110,30 +110,33 @@
         @if (errorMessage()) {
           <p class="aviso" role="alert">{{ errorMessage() | translate }}</p>
         }
-        @if (!dictation.supported()) {
-          <p class="aviso" role="alert">{{ 'interviews.dictation.unsupported' | translate }}</p>
-        } @else if (dictation.error()) {
-          <p class="aviso" role="alert">{{ dictation.error() | translate }}</p>
+        @if (!writing() && canEditAnswer() && writingAvailable()) {
+          <p class="aviso" role="status">{{ 'interviews.dictation.useWriting' | translate }}</p>
+          <button mat-button type="button" (click)="enableWriting()">
+            {{ 'interviews.takeInterview.writeAnswer' | translate }}
+          </button>
         }
 
         <div class="compositor-fila">
           <textarea
+            #answerField
             class="campo"
-            readonly
+            [readOnly]="!writing() || !canEditAnswer()"
             [value]="answer()"
+            (input)="editWrittenAnswer(answerField)"
             rows="3"
             (keydown.control.enter)="submit()"
-            [attr.aria-label]="'interviews.takeInterview.answerLabel' | translate"
-            [placeholder]="'interviews.takeInterview.composerLabel' | translate"
+            [attr.aria-label]="(writing() ? 'interviews.takeInterview.writtenPlaceholder' : 'interviews.takeInterview.answerLabel') | translate"
+            [placeholder]="(writing() ? 'interviews.takeInterview.writtenPlaceholder' : 'interviews.takeInterview.composerLabel') | translate"
           ></textarea>
-          @if (dictation.supported()) {
+          @if (dictation.supported() && !writing()) {
             <button
               mat-icon-button
               type="button"
               class="boton-mic"
               [class.activo]="dictation.listening()"
               (click)="toggleDictation()"
-              [disabled]="timeUp() || sending()"
+              [disabled]="!canEditAnswer()"
               [attr.aria-label]="(dictation.listening() ? 'interviews.takeInterview.stopDictation' : 'interviews.takeInterview.dictate') | translate"
               [matTooltip]="(dictation.listening() ? 'interviews.takeInterview.stopDictation' : 'interviews.takeInterview.dictate') | translate"
             >

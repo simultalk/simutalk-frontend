@@ -60,7 +60,14 @@ describe('TakeInterview (US-08)', () => {
     recordAnswer: ReturnType<typeof vi.fn>;
     complete: ReturnType<typeof vi.fn>;
   };
-  let dictation: { supported: ReturnType<typeof signal<boolean>>; listening: ReturnType<typeof signal<boolean>>; error: ReturnType<typeof signal<string>>; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
+  let dictation: {
+    supported: ReturnType<typeof signal<boolean>>;
+    listening: ReturnType<typeof signal<boolean>>;
+    error: ReturnType<typeof signal<string>>;
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+  };
   // Desordenadas a propósito: la pantalla debe seguir el orden de position.
   const script = [question(3, 2, 180), question(2, 1, 240), question(4, 3)];
 
@@ -109,7 +116,10 @@ describe('TakeInterview (US-08)', () => {
         of({ ...session('COMPLETED'), totalDurationSeconds: 725, answeredQuestions: 3 }),
       ),
     };
-    dictation = { supported: signal(true), listening: signal(false), error: signal(''), start: vi.fn(), stop: vi.fn() };
+    dictation = {
+      supported: signal(true), listening: signal(false), error: signal(''),
+      start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
+    };
   });
 
   afterEach(() => vi.useRealTimers());
@@ -303,12 +313,13 @@ describe('TakeInterview (US-08)', () => {
     expect(field.readOnly).toBe(true);
     expect(field.value).toBe('Este... revisaría los datos.');
 
+    dictation.cancel.mockClear();
     vi.advanceTimersByTime(240_000);
     render();
 
     expect(page.timeUp()).toBe(true);
     expect(text()).toContain('interviews.takeInterview.timeUp');
-    expect(dictation.stop).toHaveBeenCalled();
+    expect(dictation.cancel).toHaveBeenCalledOnce();
     expect(field.readOnly).toBe(true);
     page.toggleDictation();
     expect(dictation.start).toHaveBeenCalledTimes(1);
@@ -324,12 +335,33 @@ describe('TakeInterview (US-08)', () => {
     expect(page.answer()).toBe('');
   });
 
-  it('avisa en un navegador sin dictado antes de iniciar la entrevista', () => {
-    dictation.supported.set(false);
-    const { page, text } = create();
+  it.each([false, true])('permite escribir si el dictado falla o no existe (%s) y bloquea al vencer', (supported) => {
+    dictation.supported.set(supported);
+    const { page, render, element, text } = create();
     page.start();
-    expect(text()).toContain('interviews.dictation.unsupported');
-    expect(api.start).not.toHaveBeenCalled();
+    if (supported) dictation.error.set('interviews.dictation.noSpeech');
+    render();
+
+    expect(api.start).toHaveBeenCalledOnce();
+    expect(text()).toContain('interviews.dictation.useWriting');
+    page.enableWriting();
+    render();
+
+    const field = element.querySelector('textarea')!;
+    expect(field.readOnly).toBe(false);
+    field.value = 'Respuesta escrita';
+    field.dispatchEvent(new Event('input'));
+
+    vi.advanceTimersByTime(240_000);
+    render();
+    expect(field.readOnly).toBe(true);
+    field.value = 'Intento fuera de tiempo';
+    field.dispatchEvent(new Event('input'));
+    page.submit();
+    expect(api.recordAnswer).toHaveBeenCalledWith(900, expect.objectContaining({
+      transcript: 'Respuesta escrita',
+    }));
+    expect(page.writing()).toBe(false);
   });
 });
 

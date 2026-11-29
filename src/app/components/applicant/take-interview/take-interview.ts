@@ -87,8 +87,10 @@ export class TakeInterview {
   /** El aviso de respuesta vacía solo aparece después de intentar enviar. */
   triedToSubmit = signal(false);
 
-  private readonly dictatedAnswer = signal('');
-  readonly answer = this.dictatedAnswer.asReadonly();
+  private readonly draft = signal('');
+  readonly answer = this.draft.asReadonly();
+  readonly writing = signal(false);
+  readonly writingAvailable = computed(() => !this.dictation.supported() || !!this.dictation.error());
 
   /** US-09: repregunta de la IA que se está respondiendo; null cuando es una pregunta del guion. */
   followUp = signal<FollowUpQuestion | null>(null);
@@ -108,6 +110,9 @@ export class TakeInterview {
     this.questions().length === 0 ? 0 : (this.answeredCount() / this.questions().length) * 100,
   );
   timeUp = computed(() => this.step() === 'question' && this.remainingSeconds() === 0);
+  canEditAnswer = computed(() =>
+    this.step() === 'question' && !this.timeUp() && !this.sending() && !this.preparingFollowUp(),
+  );
   warning = computed(() => this.remainingSeconds() <= WARNING_SECONDS);
   timeLabel = computed(() => formatSeconds(this.remainingSeconds()));
   /** Duración total de la entrevista enviada, por ejemplo "12 min 05 s". */
@@ -115,11 +120,12 @@ export class TakeInterview {
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private questionStartedAt = 0;
+  private questionDeadline = 0;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
       this.stopTimer();
-      this.dictation.stop();
+      this.dictation.cancel();
       this.reader.stop();
     });
     this.load();
@@ -143,7 +149,7 @@ export class TakeInterview {
 
   start(): void {
     const session = this.session();
-    if (!session || this.sending() || !this.dictation.supported()) {
+    if (!session || this.sending()) {
       return;
     }
     this.sending.set(true);
@@ -168,19 +174,20 @@ export class TakeInterview {
   submit(): void {
     const session = this.session();
     const question = this.current();
-    const transcript = this.answer();
     if (!session || !question || this.step() !== 'question' || this.sending() || this.preparingFollowUp()) {
       return;
     }
+    this.updateQuestionClock();
+    const transcript = this.answer().trim();
     if (!transcript) {
       this.triedToSubmit.set(true);
       return;
     }
-    this.dictation.stop();
+    this.dictation.cancel();
     this.reader.stop();
     this.sending.set(true);
     this.errorMessage.set('');
-    const elapsed = Math.round((Date.now() - this.questionStartedAt) / 1000);
+    const elapsed = Math.round((Math.min(Date.now(), this.questionDeadline) - this.questionStartedAt) / 1000);
     const followUp = this.followUp();
 
     this.sessions
@@ -253,9 +260,7 @@ export class TakeInterview {
   }
 
   toggleDictation(): void {
-    if (this.step() !== 'question' || this.timeUp() || this.sending() || this.preparingFollowUp()) {
-      return;
-    }
+    if (!this.canEditNow() || this.writing() || !this.dictation.supported()) return;
     if (this.dictation.listening()) {
       this.dictation.stop();
       return;
@@ -265,15 +270,35 @@ export class TakeInterview {
     const question = this.current();
     const followUp = this.followUp();
     this.dictation.start((text) => {
-      if (this.step() !== 'question' || this.sending() || this.preparingFollowUp() ||
+      if (!this.canEditNow() || this.writing() ||
           this.current() !== question || this.followUp() !== followUp) {
         return;
       }
       const phrase = text.trim();
       if (phrase) {
-        this.dictatedAnswer.update((previous) => previous ? `${previous} ${phrase}` : phrase);
+        this.draft.update((previous) => previous ? `${previous} ${phrase}` : phrase);
       }
     }, this.translate.getCurrentLang());
+  }
+
+  enableWriting(): void {
+    if (!this.canEditNow() || !this.writingAvailable()) return;
+    this.dictation.cancel();
+    this.writing.set(true);
+  }
+
+  editWrittenAnswer(field: HTMLTextAreaElement): void {
+    if (this.writing() && this.canEditNow()) {
+      this.draft.set(field.value);
+    } else {
+      field.value = this.answer();
+    }
+  }
+
+  private canEditNow(): boolean {
+    if (!this.canEditAnswer()) return false;
+    this.updateQuestionClock();
+    return !this.timeUp();
   }
 
   private showSessionStatus(session: InterviewSession): void {
@@ -369,18 +394,24 @@ export class TakeInterview {
 
   /** Limpia la respuesta, arranca el temporizador y lee la pregunta en voz alta. */
   private startQuestion(seconds: number): void {
-    this.dictatedAnswer.set('');
+    this.dictation.cancel();
+    this.draft.set('');
+    this.writing.set(false);
     this.triedToSubmit.set(false);
     this.remainingSeconds.set(seconds);
     this.questionStartedAt = Date.now();
-    this.timer = setInterval(() => {
-      this.remainingSeconds.update((s) => Math.max(0, s - 1));
-      if (this.remainingSeconds() === 0) {
-        this.stopTimer();
-        this.dictation.stop();
-      }
-    }, 1000);
+    this.questionDeadline = this.questionStartedAt + seconds * 1000;
+    this.timer = setInterval(() => this.updateQuestionClock(), 1000);
     this.speakPending();
+  }
+
+  private updateQuestionClock(): void {
+    if (this.timer === null) return;
+    this.remainingSeconds.set(Math.max(0, Math.ceil((this.questionDeadline - Date.now()) / 1000)));
+    if (this.remainingSeconds() === 0) {
+      this.stopTimer();
+      this.dictation.cancel();
+    }
   }
 
   /** Agrega un mensaje a la conversación y baja hasta él. */

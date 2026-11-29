@@ -10,9 +10,11 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
   start(): void;
   stop(): void;
+  abort(): void;
 }
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+export const FIRST_TRANSCRIPT_TIMEOUT_MS = 10_000;
 
 /**
  * Dictado por voz con el reconocimiento del navegador (Chrome y Edge). Convierte la voz del
@@ -28,6 +30,7 @@ export class SpeechDictationService {
         (window as unknown as Record<string, SpeechRecognitionConstructor | undefined>)['webkitSpeechRecognition']);
 
   private recognition: SpeechRecognitionLike | null = null;
+  private firstTranscriptTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly supported = signal(this.Recognition !== undefined);
   readonly listening = signal(false);
@@ -41,39 +44,74 @@ export class SpeechDictationService {
     if (!this.Recognition || this.listening()) {
       return;
     }
+    this.cancel();
     const recognition = new this.Recognition();
     recognition.lang = lang?.startsWith('en') ? 'en-US' : 'es-PE';
     recognition.continuous = true;
     recognition.interimResults = false;
+    let receivedText = false;
     recognition.onresult = (event) =>
       this.zone.run(() => {
+        if (this.recognition !== recognition) return;
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) {
-            onText(event.results[i][0].transcript.trim());
-          }
+          const result = event.results[i];
+          const text = result.isFinal ? result[0].transcript.trim() : '';
+          if (!text) continue;
+          receivedText = true;
+          this.clearFirstTranscriptTimer();
+          onText(text);
         }
       });
     recognition.onerror = (event) =>
       this.zone.run(() => {
+        if (this.recognition !== recognition) return;
+        this.resetRecognition();
         this.error.set(dictationErrorMessage(event.error));
-        this.listening.set(false);
       });
-    recognition.onend = () => this.zone.run(() => this.listening.set(false));
-    this.error.set('');
+    recognition.onend = () =>
+      this.zone.run(() => {
+        if (this.recognition !== recognition) return;
+        this.resetRecognition();
+        if (!receivedText) this.error.set(dictationErrorMessage('no-speech'));
+      });
     this.recognition = recognition;
     try {
       recognition.start();
       this.listening.set(true);
+      this.firstTranscriptTimer = setTimeout(() => {
+        this.cancel();
+        this.error.set(dictationErrorMessage('no-speech'));
+      }, FIRST_TRANSCRIPT_TIMEOUT_MS);
     } catch {
-      this.recognition = null;
+      this.resetRecognition();
       this.error.set(dictationErrorMessage(''));
     }
   }
 
   stop(): void {
+    if (!this.listening()) return;
     this.recognition?.stop();
+    this.listening.set(false);
+  }
+
+  cancel(): void {
+    const current = this.recognition;
+    this.resetRecognition();
+    this.error.set('');
+    current?.abort();
+  }
+
+  private resetRecognition(): void {
+    this.clearFirstTranscriptTimer();
     this.recognition = null;
     this.listening.set(false);
+  }
+
+  private clearFirstTranscriptTimer(): void {
+    if (this.firstTranscriptTimer !== null) {
+      clearTimeout(this.firstTranscriptTimer);
+      this.firstTranscriptTimer = null;
+    }
   }
 }
 
