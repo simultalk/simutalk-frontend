@@ -265,6 +265,18 @@ export class TakeInterview {
       this.dictation.stop();
       return;
     }
+    this.startDictation();
+  }
+
+  restartDictation(): void {
+    if (!this.canEditNow() || this.writing() || !this.dictation.supported() || !this.answer()) return;
+    this.dictation.cancel();
+    this.draft.set('');
+    this.triedToSubmit.set(false);
+    this.startDictation();
+  }
+
+  private startDictation(): void {
     // El micrófono no debe captar la voz que lee la pregunta
     this.reader.stop();
     const question = this.current();

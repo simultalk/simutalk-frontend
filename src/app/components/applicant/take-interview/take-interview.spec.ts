@@ -363,6 +363,32 @@ describe('TakeInterview (US-08)', () => {
     }));
     expect(page.writing()).toBe(false);
   });
+
+  it('reinicia el dictado sin devolver tiempo y conserva la última respuesta al vencer el plazo', () => {
+    const { page, render, element } = create();
+    page.start();
+    dictate(page, 'Frase mal reconocida');
+    vi.advanceTimersByTime(30_000);
+    dictation.cancel.mockClear();
+
+    page.restartDictation();
+    expect(dictation.cancel).toHaveBeenCalledOnce();
+    expect(dictation.start).toHaveBeenCalledTimes(2);
+    expect(page.answer()).toBe('');
+    expect(page.remainingSeconds()).toBe(210);
+
+    const onText = dictation.start.mock.lastCall![0] as (phrase: string) => void;
+    onText('Nueva respuesta');
+    vi.advanceTimersByTime(210_000);
+    onText('Texto que llegó tarde');
+    render();
+    const retry = Array.from(element.querySelectorAll('button'))
+      .find((button) => button.textContent.includes('interviews.takeInterview.restartDictation'));
+    expect(retry?.disabled).toBe(true);
+    page.restartDictation();
+    expect(page.answer()).toBe('Nueva respuesta');
+    expect(dictation.start).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('funciones de apoyo', () => {

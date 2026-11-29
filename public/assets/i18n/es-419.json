@@ -678,6 +678,7 @@
       "answerRequired": "Responde la pregunta antes de enviar.",
       "dictate": "Dictar respuesta",
       "stopDictation": "Detener dictado",
+      "restartDictation": "Borrar y volver a dictar",
       "send": "Enviar",
       "sending": "Enviando...",
       "answeredTitle": "Respondiste todas las preguntas",

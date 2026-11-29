@@ -116,6 +116,11 @@
             {{ 'interviews.takeInterview.writeAnswer' | translate }}
           </button>
         }
+        @if (!writing() && dictation.supported() && answer()) {
+          <button mat-button type="button" (click)="restartDictation()" [disabled]="!canEditAnswer()">
+            {{ 'interviews.takeInterview.restartDictation' | translate }}
+          </button>
+        }
 
         <div class="compositor-fila">
           <textarea
