@@ -1,5 +1,5 @@
 .detalle { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
-.detalle button { align-self: flex-start; }
+.detalle button, .detalle a { align-self: flex-start; }
 .meta { color: var(--st-text-secondary); margin: 0; }
 .descripcion { margin: 0; white-space: pre-line; }
 .aviso {

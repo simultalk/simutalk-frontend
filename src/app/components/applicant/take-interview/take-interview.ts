@@ -1,7 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
@@ -19,7 +18,7 @@ import { RecruitmentService } from '../../../services/recruitment.service';
 import { SpeechDictationService } from '../../../services/speech-dictation';
 import { SpeechReaderService } from '../../../services/speech-reader';
 
-type Step = 'loading' | 'unavailable' | 'intro' | 'question' | 'answered' | 'completed' | 'expired';
+type Step = 'loading' | 'unavailable' | 'intro' | 'chooseMode' | 'question' | 'answered' | 'completed' | 'expired';
 
 /** Un mensaje de la conversación. Los de la IA con `key` son textos de la interfaz (se traducen). */
 export interface ChatMessage {
@@ -49,7 +48,6 @@ export const WARNING_SECONDS = 30;
 @Component({
   selector: 'app-take-interview',
   imports: [
-    ReactiveFormsModule,
     DatePipe,
     MatButtonModule,
     MatCardModule,
@@ -89,8 +87,10 @@ export class TakeInterview {
   /** El aviso de respuesta vacía solo aparece después de intentar enviar. */
   triedToSubmit = signal(false);
 
-  /** Sin validador: un campo vacío no se pinta de rojo; submit() revisa que haya respuesta. */
-  answer = new FormControl('', { nonNullable: true });
+  private readonly draft = signal('');
+  readonly answer = this.draft.asReadonly();
+  readonly writing = signal(false);
+  readonly writingAvailable = computed(() => !this.dictation.supported() || !!this.dictation.error());
 
   /** US-09: repregunta de la IA que se está respondiendo; null cuando es una pregunta del guion. */
   followUp = signal<FollowUpQuestion | null>(null);
@@ -110,6 +110,9 @@ export class TakeInterview {
     this.questions().length === 0 ? 0 : (this.answeredCount() / this.questions().length) * 100,
   );
   timeUp = computed(() => this.step() === 'question' && this.remainingSeconds() === 0);
+  canEditAnswer = computed(() =>
+    this.step() === 'question' && !this.timeUp() && !this.sending() && !this.preparingFollowUp(),
+  );
   warning = computed(() => this.remainingSeconds() <= WARNING_SECONDS);
   timeLabel = computed(() => formatSeconds(this.remainingSeconds()));
   /** Duración total de la entrevista enviada, por ejemplo "12 min 05 s". */
@@ -117,11 +120,12 @@ export class TakeInterview {
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private questionStartedAt = 0;
+  private questionDeadline = 0;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
       this.stopTimer();
-      this.dictation.stop();
+      this.dictation.cancel();
       this.reader.stop();
     });
     this.load();
@@ -170,20 +174,20 @@ export class TakeInterview {
   submit(): void {
     const session = this.session();
     const question = this.current();
-    const transcript = this.answer.value.trim();
-    if (!session || !question || this.sending()) {
+    if (!session || !question || this.step() !== 'question' || this.sending() || this.preparingFollowUp()) {
       return;
     }
+    this.updateQuestionClock();
+    const transcript = this.answer().trim();
     if (!transcript) {
-      this.answer.setValue('');
       this.triedToSubmit.set(true);
       return;
     }
-    this.dictation.stop();
+    this.dictation.cancel();
     this.reader.stop();
     this.sending.set(true);
     this.errorMessage.set('');
-    const elapsed = Math.round((Date.now() - this.questionStartedAt) / 1000);
+    const elapsed = Math.round((Math.min(Date.now(), this.questionDeadline) - this.questionStartedAt) / 1000);
     const followUp = this.followUp();
 
     this.sessions
@@ -193,6 +197,7 @@ export class TakeInterview {
         durationSeconds: Math.max(1, elapsed),
         followUp: followUp !== null,
         parentAnswerId: followUp?.parentAnswerId ?? null,
+        written: this.writing(),
       })
       .subscribe({
         next: (saved) => {
@@ -222,6 +227,23 @@ export class TakeInterview {
           this.errorMessage.set(sendErrorMessage(error));
         },
       });
+  }
+
+  beginQuestion(written: boolean): void {
+    if (this.step() !== 'chooseMode' || (!written && !this.dictation.supported())) return;
+    const followUp = this.followUp();
+    const question = this.current();
+    if (!question) return;
+
+    if (followUp) {
+      this.say({ from: 'ai', key: 'interviews.takeInterview.chatFollowUpLead' });
+      this.say({ from: 'ai', text: followUp.statement, followUp: true });
+    } else {
+      if (this.answeredCount() > 0) this.say({ from: 'ai', key: 'interviews.takeInterview.chatNext' });
+      this.say({ from: 'ai', text: question.statement });
+    }
+    this.step.set('question');
+    this.startQuestion(question.maxDurationSeconds, written);
   }
 
   /** US-10: envía la entrevista. Después la empresa ya puede evaluarla y el postulante no puede cambiarla. */
@@ -256,16 +278,57 @@ export class TakeInterview {
   }
 
   toggleDictation(): void {
+    if (!this.canEditNow() || this.writing() || !this.dictation.supported()) return;
     if (this.dictation.listening()) {
       this.dictation.stop();
       return;
     }
+    this.startDictation();
+  }
+
+  restartDictation(): void {
+    if (!this.canEditNow() || this.writing() || !this.dictation.supported() || !this.answer()) return;
+    this.dictation.cancel();
+    this.draft.set('');
+    this.triedToSubmit.set(false);
+    this.startDictation();
+  }
+
+  private startDictation(): void {
     // El micrófono no debe captar la voz que lee la pregunta
     this.reader.stop();
+    const question = this.current();
+    const followUp = this.followUp();
     this.dictation.start((text) => {
-      const previous = this.answer.value.trim();
-      this.answer.setValue(previous ? `${previous} ${text}` : text);
+      if (!this.canEditNow() || this.writing() ||
+          this.current() !== question || this.followUp() !== followUp) {
+        return;
+      }
+      const phrase = text.trim();
+      if (phrase) {
+        this.draft.update((previous) => previous ? `${previous} ${phrase}` : phrase);
+      }
     }, this.translate.getCurrentLang());
+  }
+
+  enableWriting(): void {
+    if (!this.canEditNow() || !this.writingAvailable()) return;
+    this.dictation.cancel();
+    this.writing.set(true);
+  }
+
+  editWrittenAnswer(field: HTMLTextAreaElement): void {
+    if (this.writing() && this.canEditNow()) {
+      this.draft.set(field.value);
+    } else {
+      field.value = this.answer();
+    }
+  }
+
+  private canEditNow(): boolean {
+    if (!this.canEditAnswer()) return false;
+    this.updateQuestionClock();
+    return !this.timeUp();
   }
 
   private showSessionStatus(session: InterviewSession): void {
@@ -314,21 +377,16 @@ export class TakeInterview {
 
   private showNextUnanswered(): void {
     this.stopTimer();
+    this.followUp.set(null);
     const next = this.questions().findIndex((question) => !(question.id in this.answerIds()));
-    const answeredSomething = this.messages().some((m) => m.from === 'user');
     if (next === -1) {
       this.say({ from: 'ai', key: 'interviews.takeInterview.chatEnd' });
       this.speakPending();
       this.step.set('answered');
       return;
     }
-    if (answeredSomething) {
-      this.say({ from: 'ai', key: 'interviews.takeInterview.chatNext' });
-    }
-    this.say({ from: 'ai', text: this.questions()[next].statement });
-    this.step.set('question');
     this.index.set(next);
-    this.startQuestion(this.questions()[next].maxDurationSeconds);
+    this.askForAnswerMode();
   }
 
   /** US-09: pide la repregunta a la IA. Si falla, la entrevista sigue sin ella. */
@@ -352,27 +410,35 @@ export class TakeInterview {
     this.stopTimer();
     const index = this.questions().findIndex((q) => q.id === followUp.questionId);
     this.followUp.set(followUp);
-    this.say({ from: 'ai', key: 'interviews.takeInterview.chatFollowUpLead' });
-    this.say({ from: 'ai', text: followUp.statement, followUp: true });
-    this.step.set('question');
     if (index >= 0) this.index.set(index);
-    this.startQuestion(this.questions()[index]?.maxDurationSeconds ?? 120);
+    this.askForAnswerMode();
   }
 
-  /** Limpia la respuesta, arranca el temporizador y lee la pregunta en voz alta. */
-  private startQuestion(seconds: number): void {
-    this.answer.reset('');
+  private askForAnswerMode(): void {
+    this.dictation.cancel();
+    this.draft.set('');
+    this.writing.set(false);
     this.triedToSubmit.set(false);
+    this.step.set('chooseMode');
+  }
+
+  /** Arranca el temporizador al elegir cómo responder. */
+  private startQuestion(seconds: number, written: boolean): void {
+    this.writing.set(written);
     this.remainingSeconds.set(seconds);
     this.questionStartedAt = Date.now();
-    this.timer = setInterval(() => {
-      this.remainingSeconds.update((s) => Math.max(0, s - 1));
-      if (this.remainingSeconds() === 0) {
-        this.stopTimer();
-        this.dictation.stop();
-      }
-    }, 1000);
-    this.speakPending();
+    this.questionDeadline = this.questionStartedAt + seconds * 1000;
+    this.timer = setInterval(() => this.updateQuestionClock(), 1000);
+    if (!written) this.speakPending();
+  }
+
+  private updateQuestionClock(): void {
+    if (this.timer === null) return;
+    this.remainingSeconds.set(Math.max(0, Math.ceil((this.questionDeadline - Date.now()) / 1000)));
+    if (this.remainingSeconds() === 0) {
+      this.stopTimer();
+      this.dictation.cancel();
+    }
   }
 
   /** Agrega un mensaje a la conversación y baja hasta él. */

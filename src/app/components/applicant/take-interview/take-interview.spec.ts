@@ -60,7 +60,14 @@ describe('TakeInterview (US-08)', () => {
     recordAnswer: ReturnType<typeof vi.fn>;
     complete: ReturnType<typeof vi.fn>;
   };
-  let dictation: { supported: ReturnType<typeof signal<boolean>>; listening: ReturnType<typeof signal<boolean>>; error: ReturnType<typeof signal<string>>; start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
+  let dictation: {
+    supported: ReturnType<typeof signal<boolean>>;
+    listening: ReturnType<typeof signal<boolean>>;
+    error: ReturnType<typeof signal<string>>;
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    cancel: ReturnType<typeof vi.fn>;
+  };
   // Desordenadas a propósito: la pantalla debe seguir el orden de position.
   const script = [question(3, 2, 180), question(2, 1, 240), question(4, 3)];
 
@@ -78,11 +85,21 @@ describe('TakeInterview (US-08)', () => {
     });
     const fixture = TestBed.createComponent(TakeInterview);
     fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
     return {
       page: fixture.componentInstance,
       render: () => fixture.detectChanges(),
-      text: () => (fixture.nativeElement as HTMLElement).textContent ?? '',
+      element,
+      text: () => element.textContent ?? '',
     };
+  }
+
+  function dictate(page: TakeInterview, text: string): (phrase: string) => void {
+    if (page.step() === 'chooseMode') page.beginQuestion(false);
+    page.toggleDictation();
+    const onText = dictation.start.mock.lastCall![0] as (phrase: string) => void;
+    onText(text);
+    return onText;
   }
 
   beforeEach(() => {
@@ -100,7 +117,10 @@ describe('TakeInterview (US-08)', () => {
         of({ ...session('COMPLETED'), totalDurationSeconds: 725, answeredQuestions: 3 }),
       ),
     };
-    dictation = { supported: signal(true), listening: signal(false), error: signal(''), start: vi.fn(), stop: vi.fn() };
+    dictation = {
+      supported: signal(true), listening: signal(false), error: signal(''),
+      start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
+    };
   });
 
   afterEach(() => vi.useRealTimers());
@@ -120,6 +140,10 @@ describe('TakeInterview (US-08)', () => {
 
     page.start();
     render();
+    expect(page.step()).toBe('chooseMode');
+    expect(text()).not.toContain('Pregunta número 2');
+    page.beginQuestion(false);
+    render();
 
     expect(api.start).toHaveBeenCalledWith(900);
     expect(api.getQuestions).toHaveBeenCalledWith(10);
@@ -133,8 +157,9 @@ describe('TakeInterview (US-08)', () => {
   it('envía la respuesta al backend, guarda su id y pasa a la siguiente pregunta', () => {
     const { page, render, text } = create();
     page.start();
+    page.beginQuestion(false);
     vi.advanceTimersByTime(95_000);
-    page.answer.setValue('  Revisaría la caída por región.  ');
+    dictate(page, '  Revisaría la caída por región.  ');
 
     page.submit();
     render();
@@ -145,10 +170,11 @@ describe('TakeInterview (US-08)', () => {
       durationSeconds: 95,
       followUp: false,
       parentAnswerId: null,
+      written: false,
     });
     expect(page.answerIds()).toEqual({ 2: 102 });
     expect(page.number()).toBe(2);
-    expect(page.answer.value).toBe('');
+    expect(page.answer()).toBe('');
     expect(page.progress()).toBeCloseTo(100 / 3);
   });
 
@@ -156,7 +182,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
     render();
@@ -170,7 +196,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
 
@@ -191,7 +217,7 @@ describe('TakeInterview (US-08)', () => {
     const { page, render, text } = create();
     page.start();
     for (let i = 0; i < 3; i++) {
-      page.answer.setValue(`Respuesta ${i + 1}`);
+      dictate(page, `Respuesta ${i + 1}`);
       page.submit();
     }
 
@@ -208,6 +234,7 @@ describe('TakeInterview (US-08)', () => {
     api.getAnswers.mockReturnValue(of([answer(102, 2), answer(150, 2, true)]));
 
     const { page, render, text } = create();
+    page.beginQuestion(false);
     render();
 
     expect(api.start).not.toHaveBeenCalled();
@@ -219,7 +246,7 @@ describe('TakeInterview (US-08)', () => {
   it('no envía una respuesta vacía', () => {
     const { page, render, text } = create();
     page.start();
-    page.answer.setValue('   ');
+    dictate(page, '   ');
 
     page.submit();
     render();
@@ -228,16 +255,16 @@ describe('TakeInterview (US-08)', () => {
     expect(text()).toContain('interviews.takeInterview.answerRequired');
   });
 
-  it('si el envío falla, conserva lo escrito y explica qué pasó', () => {
+  it('si el envío falla, conserva la transcripción y explica qué pasó', () => {
     api.recordAnswer.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     const { page, render, text } = create();
     page.start();
-    page.answer.setValue('Mi respuesta');
+    dictate(page, 'Mi respuesta');
 
     page.submit();
     render();
 
-    expect(page.answer.value).toBe('Mi respuesta');
+    expect(page.answer()).toBe('Mi respuesta');
     expect(page.sending()).toBe(false);
     expect(text()).toContain('interviews.takeInterview.errors.sendNetwork');
     expect(page.number()).toBe(1);
@@ -252,7 +279,7 @@ describe('TakeInterview (US-08)', () => {
     page.start();
     api.getByApplication.mockReturnValue(of(session('IN_PROGRESS')));
     api.getAnswers.mockReturnValue(of([answer(102, 2)]));
-    page.answer.setValue('Repetida');
+    dictate(page, 'Repetida');
 
     page.submit();
 
@@ -283,16 +310,123 @@ describe('TakeInterview (US-08)', () => {
     expect(api.getQuestions).not.toHaveBeenCalled();
   });
 
-  it('el temporizador avisa cuando se acaba el tiempo y detiene el dictado', () => {
-    const { page, render, text } = create();
+  it('envía solo la voz dictada y mantiene la transcripción de solo lectura al vencer el tiempo', () => {
+    const { page, render, element, text } = create();
     page.start();
+    const onText = dictate(page, 'Este...');
+    onText('revisaría los datos.');
+    render();
 
+    const field = element.querySelector('textarea')!;
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe('Este... revisaría los datos.');
+
+    dictation.cancel.mockClear();
     vi.advanceTimersByTime(240_000);
     render();
 
     expect(page.timeUp()).toBe(true);
     expect(text()).toContain('interviews.takeInterview.timeUp');
-    expect(dictation.stop).toHaveBeenCalled();
+    expect(dictation.cancel).toHaveBeenCalledOnce();
+    expect(field.readOnly).toBe(true);
+    page.toggleDictation();
+    expect(dictation.start).toHaveBeenCalledTimes(1);
+
+    field.value = 'Revisaría los datos.';
+    field.dispatchEvent(new Event('input'));
+    page.submit();
+    expect(api.recordAnswer).toHaveBeenCalledWith(900, expect.objectContaining({
+      transcript: 'Este... revisaría los datos.',
+    }));
+
+    onText('Resultado pendiente de la pregunta anterior.');
+    expect(page.answer()).toBe('');
+  });
+
+  it.each([false, true])('marca el respaldo escrito si el dictado falla o no existe (%s)', (supported) => {
+    dictation.supported.set(supported);
+    const { page, render, element, text } = create();
+    page.start();
+    if (supported) {
+      page.beginQuestion(false);
+      dictation.error.set('interviews.dictation.noSpeech');
+    }
+    render();
+
+    expect(api.start).toHaveBeenCalledOnce();
+    expect(text()).toContain('interviews.dictation.useWriting');
+    if (supported) {
+      page.enableWriting();
+    } else {
+      page.beginQuestion(true);
+    }
+    render();
+
+    const field = element.querySelector('textarea')!;
+    expect(field.readOnly).toBe(false);
+    field.value = 'Respuesta escrita';
+    field.dispatchEvent(new Event('input'));
+
+    vi.advanceTimersByTime(240_000);
+    render();
+    expect(field.readOnly).toBe(true);
+    field.value = 'Intento fuera de tiempo';
+    field.dispatchEvent(new Event('input'));
+    page.submit();
+    expect(api.recordAnswer).toHaveBeenCalledWith(900, expect.objectContaining({
+      transcript: 'Respuesta escrita',
+      written: true,
+    }));
+    expect(page.writing()).toBe(false);
+  });
+
+  it('permite elegir escribir antes de cada pregunta, sin empezar el reloj antes de elegir', () => {
+    const { page, element, render } = create();
+    page.start();
+    vi.advanceTimersByTime(30_000);
+    page.beginQuestion(true);
+    render();
+
+    expect(page.timeLabel()).toBe('4:00');
+    const field = element.querySelector('textarea')!;
+    expect(field.readOnly).toBe(false);
+    field.value = 'Mi respuesta escrita';
+    field.dispatchEvent(new Event('input'));
+    page.submit();
+    expect(api.recordAnswer).toHaveBeenCalledWith(900, expect.objectContaining({
+      transcript: 'Mi respuesta escrita',
+      written: true,
+    }));
+    expect(page.step()).toBe('chooseMode');
+    page.beginQuestion(false);
+    render();
+    expect(element.querySelector('textarea')!.readOnly).toBe(true);
+  });
+
+  it('reinicia el dictado sin devolver tiempo y conserva la última respuesta al vencer el plazo', () => {
+    const { page, render, element } = create();
+    page.start();
+    dictate(page, 'Frase mal reconocida');
+    vi.advanceTimersByTime(30_000);
+    dictation.cancel.mockClear();
+
+    page.restartDictation();
+    expect(dictation.cancel).toHaveBeenCalledOnce();
+    expect(dictation.start).toHaveBeenCalledTimes(2);
+    expect(page.answer()).toBe('');
+    expect(page.remainingSeconds()).toBe(210);
+
+    const onText = dictation.start.mock.lastCall![0] as (phrase: string) => void;
+    onText('Nueva respuesta');
+    vi.advanceTimersByTime(210_000);
+    onText('Texto que llegó tarde');
+    render();
+    const retry = Array.from(element.querySelectorAll('button'))
+      .find((button) => button.textContent.includes('interviews.takeInterview.restartDictation'));
+    expect(retry?.disabled).toBe(true);
+    page.restartDictation();
+    expect(page.answer()).toBe('Nueva respuesta');
+    expect(dictation.start).toHaveBeenCalledTimes(2);
   });
 });
 

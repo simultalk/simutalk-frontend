@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { SpeechDictationService, dictationErrorMessage } from './speech-dictation';
+import { FIRST_TRANSCRIPT_TIMEOUT_MS, SpeechDictationService, dictationErrorMessage } from './speech-dictation';
 
 class FakeRecognition {
   static last: FakeRecognition;
@@ -11,13 +11,17 @@ class FakeRecognition {
   onend: (() => void) | null = null;
   start = vi.fn();
   stop = vi.fn();
+  abort = vi.fn();
   constructor() {
     FakeRecognition.last = this;
   }
 }
 
 describe('SpeechDictationService', () => {
+  beforeEach(() => vi.useFakeTimers());
+
   afterEach(() => {
+    vi.useRealTimers();
     delete (window as unknown as Record<string, unknown>)['webkitSpeechRecognition'];
     TestBed.resetTestingModule();
   });
@@ -50,6 +54,8 @@ describe('SpeechDictationService', () => {
     expect(service.listening()).toBe(true);
     expect(onText).toHaveBeenCalledTimes(1);
     expect(onText).toHaveBeenCalledWith('contaría los duplicados');
+    vi.advanceTimersByTime(FIRST_TRANSCRIPT_TIMEOUT_MS);
+    expect(service.error()).toBe('');
   });
 
   it('dicta en inglés cuando la app está en inglés', () => {
@@ -84,6 +90,26 @@ describe('SpeechDictationService', () => {
 
     expect(service.listening()).toBe(false);
     expect(service.error()).toBe('interviews.dictation.generic');
+  });
+
+  it('cancela una captura que no devuelve texto y permite reintentar', () => {
+    (window as unknown as Record<string, unknown>)['webkitSpeechRecognition'] = FakeRecognition;
+    const service = TestBed.inject(SpeechDictationService);
+    const onText = vi.fn();
+    service.start(onText);
+    const old = FakeRecognition.last;
+
+    vi.advanceTimersByTime(FIRST_TRANSCRIPT_TIMEOUT_MS);
+    expect(old.abort).toHaveBeenCalledOnce();
+    expect(service.error()).toBe('interviews.dictation.noSpeech');
+    expect(service.listening()).toBe(false);
+
+    service.start(vi.fn());
+    old.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'tardío' } }] });
+    old.onend?.();
+    expect(service.listening()).toBe(true);
+    expect(service.error()).toBe('');
+    expect(onText).not.toHaveBeenCalled();
   });
 
   it.each([
